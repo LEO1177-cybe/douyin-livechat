@@ -331,6 +331,30 @@
     out.push(`| 礼物件数 | ${Object.values(giftTypes).reduce((a, b) => a + b, 0)} |`);
     out.push(`| 进场次数 | ${counts.enter || 0} |`);
 
+    out.push('\n## 各用户的弹幕（按发言次数排序）\n');
+    const byUser = new Map();
+    for (const e of events) {
+      if (!e.user || e.kind === 'enter') continue;
+      if (!byUser.has(e.user)) byUser.set(e.user, []);
+      byUser.get(e.user).push(e);
+    }
+    const order = Object.keys(chat).sort((a, b) => chat[b] - chat[a] || a.localeCompare(b));
+    order.forEach((u, i) => {
+      const list = byUser.get(u) || [];
+      out.push(`### ${i + 1}. ${u} · ${chat[u]} 条\n`);
+      const shown = list.slice(0, 500);
+      for (const e of shown) {
+        const tag = e.kind === 'gift' ? `🎁 送出 ${e.gift}×${e.n}`
+          : e.kind === 'role' ? `⭐ 开通 ${e.role}`
+          : e.kind === 'follow' ? '关注了主播'
+          : e.kind === 'rank' ? '为主播点赞'
+          : (e.text || '');
+        out.push(`- ${hhmmss(e.t)} ${tag}`);
+      }
+      if (list.length > shown.length) out.push(`- …（还有 ${list.length - shown.length} 条，见文末流水）`);
+      out.push('');
+    });
+
     out.push('\n## 弹幕流水\n');
     for (const e of events) {
       if (e.kind === 'enter') continue;
@@ -409,6 +433,27 @@
     const giftRows = Object.entries(giftTypes).sort((a, b) => b[1] - a[1])
       .map(([g, n]) => `<tr><td>${esc(g)}</td><td class="c">${n}</td></tr>`).join('');
 
+    const byUser = new Map();
+    for (const e of events) {
+      if (!e.user || e.kind === 'enter') continue;
+      if (!byUser.has(e.user)) byUser.set(e.user, []);
+      byUser.get(e.user).push(e);
+    }
+    const userLines = ranked.map(([u, c]) => {
+      const list = byUser.get(u) || [];
+      const lines = list.slice(0, 800).map((e, idx) => {
+        const body = e.kind === 'gift' ? `<span class="gg">送出 ${esc(e.gift)}×${e.n}</span>`
+          : e.kind === 'role' ? `<span class="gg">开通 ${esc(e.role)}</span>`
+          : e.kind === 'follow' ? `<span class="gg">关注了主播</span>`
+          : e.kind === 'rank' ? `<span class="gg">为主播点赞</span>`
+          : esc(e.text);
+        const head = idx === 0 ? `<span class="cn">${esc(u)}：</span>` : `<span class="cn"></span>`;
+        return `<div class="cl">${head}<span class="ct">${body}</span><span class="ctime">${hhmmss(e.t)}</span></div>`;
+      }).join('');
+      const more = list.length > 800 ? `<div class="cl"><span class="cn"></span><span class="ct">…还有 ${list.length - 800} 条</span></div>` : '';
+      return `<div class="ug">${lines}${more}</div>`;
+    }).join('');
+
     const flow = events.filter(e => e.kind !== 'enter').map(e => {
       const tag = e.kind === 'gift' ? `<b class="g">[礼物]</b> ${esc(e.user)} 送出 ${esc(e.gift)}×${e.n}`
         : e.kind === 'role' ? `<b class="g">[身份]</b> ${esc(e.user)} 开通 ${esc(e.role)}`
@@ -447,6 +492,15 @@
   .fl .ft { color: #9ca3af; margin-right: 8px; font-variant-numeric: tabular-nums; }
   .fu { color: #2e6df6; }
   .g { color: #d97706; }
+  .gg { color: #d97706; }
+  .ug { background: #fff; border-radius: 8px; padding: 10px 16px; margin-bottom: 10px;
+        box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .cl { display: flex; align-items: baseline; gap: 6px; padding: 1px 0; font-size: 13.5px; line-height: 1.6; }
+  .cn { flex: 0 0 9em; text-align: right; color: #2e6df6; font-weight: 600; white-space: nowrap;
+        overflow: hidden; text-overflow: ellipsis; }
+  .ct { flex: 1; word-break: break-word; }
+  .ctime { flex: 0 0 auto; color: #ccd0d8; font-size: 11px; font-variant-numeric: tabular-nums; }
+  details summary { cursor: pointer; color: #6b7280; font-size: 13px; margin-bottom: 8px; }
   .foot { margin-top: 40px; color: #9ca3af; font-size: 12px; }
   @media print { body { background: #fff; padding: 0; } table, .card { box-shadow: none; } }
 </style></head><body><div class="wrap">
@@ -470,8 +524,13 @@ ${silent.length ? `<h2>只送礼 / 只开身份（未发言）</h2>
 ${giftRows ? `<h2>礼物汇总</h2>
 <table><thead><tr><th>礼物</th><th>数量</th></tr></thead><tbody>${giftRows}</tbody></table>` : ''}
 
-<h2>弹幕流水</h2>
+<h2>弹幕（按用户，条数从多到少）</h2>
+${userLines || '<div class="ug">没有抓到弹幕</div>'}
+
+<h2>全量流水（按时间）</h2>
+<details><summary>展开 ${events.length} 条</summary>
 <div>${flow || '<div class="fl">没有抓到内容</div>'}</div>
+</details>
 
 <div class="foot">由「抖音直播弹幕采集」扩展在本机生成，数据未上传。</div>
 </div></body></html>`;
