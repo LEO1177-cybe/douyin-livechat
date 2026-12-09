@@ -383,6 +383,100 @@
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 5000);
   }
 
+  function buildHTML(events, room, t0) {
+    const { chat, gifts, roles, counts, giftTypes } = aggregate(events);
+    const users = new Set([...Object.keys(chat), ...Object.keys(gifts), ...Object.keys(roles)]);
+    const last = events.length ? events[events.length - 1].t : now();
+    const dur = Math.round((last - t0) / 1000);
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+    const ranked = Object.entries(chat).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const rows = ranked.map(([u, c], i) => {
+      const ex = [];
+      for (const [g, n] of Object.entries(gifts[u] || {}).sort((a, b) => b[1] - a[1])) ex.push(`🎁 ${esc(g)}×${n}`);
+      for (const r of roles[u] || []) ex.push(`⭐ ${esc(r)}`);
+      return `<tr><td class="n">${i + 1}</td><td class="u">${esc(u)}</td><td class="c">${c}</td><td class="x">${ex.join(' ') || '—'}</td></tr>`;
+    }).join('');
+
+    const silent = [...new Set([...Object.keys(gifts), ...Object.keys(roles)])].filter(u => !chat[u]);
+    const silentRows = silent.map(u => {
+      const ex = [];
+      for (const [g, n] of Object.entries(gifts[u] || {})) ex.push(`🎁 ${esc(g)}×${n}`);
+      for (const r of roles[u] || []) ex.push(`⭐ ${esc(r)}`);
+      return `<tr><td class="u">${esc(u)}</td><td class="x">${ex.join(' ') || '—'}</td></tr>`;
+    }).join('');
+
+    const giftRows = Object.entries(giftTypes).sort((a, b) => b[1] - a[1])
+      .map(([g, n]) => `<tr><td>${esc(g)}</td><td class="c">${n}</td></tr>`).join('');
+
+    const flow = events.filter(e => e.kind !== 'enter').map(e => {
+      const tag = e.kind === 'gift' ? `<b class="g">[礼物]</b> ${esc(e.user)} 送出 ${esc(e.gift)}×${e.n}`
+        : e.kind === 'role' ? `<b class="g">[身份]</b> ${esc(e.user)} 开通 ${esc(e.role)}`
+        : e.kind === 'follow' ? `<b class="g">[关注]</b> ${esc(e.user)}`
+        : e.kind === 'rank' ? `<b class="g">[点赞]</b> ${esc(e.user)}`
+        : `<span class="fu">${esc(e.user)}：</span>${esc(e.text)}`;
+      return `<div class="fl"><span class="ft">${hhmmss(e.t)}</span>${tag}</div>`;
+    }).join('');
+
+    return `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>抖音直播弹幕总结 · ${esc(room)}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 20px 60px; background: #f6f7f9; color: #1b1d23;
+         font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .meta { color: #6b7280; font-size: 13px; margin-bottom: 26px; }
+  h2 { font-size: 16px; margin: 30px 0 10px; padding-left: 10px; border-left: 4px solid #2e6df6; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden;
+          box-shadow: 0 1px 3px rgba(0,0,0,.06); font-size: 13.5px; }
+  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid #eef0f4; }
+  th { background: #fafbfc; font-weight: 600; color: #4b5563; }
+  tr:last-child td { border-bottom: 0; }
+  td.n { width: 46px; color: #9ca3af; font-variant-numeric: tabular-nums; }
+  td.c { width: 70px; font-variant-numeric: tabular-nums; font-weight: 600; }
+  td.u { font-weight: 600; color: #111827; }
+  td.x { color: #4b5563; }
+  .cards { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+  .card { flex: 1; min-width: 130px; background: #fff; border-radius: 8px; padding: 12px 14px;
+          box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .card .k { color: #6b7280; font-size: 12px; }
+  .card .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .fl { padding: 3px 0; border-bottom: 1px dashed #f0f2f5; font-size: 13px; }
+  .fl .ft { color: #9ca3af; margin-right: 8px; font-variant-numeric: tabular-nums; }
+  .fu { color: #2e6df6; }
+  .g { color: #d97706; }
+  .foot { margin-top: 40px; color: #9ca3af; font-size: 12px; }
+  @media print { body { background: #fff; padding: 0; } table, .card { box-shadow: none; } }
+</style></head><body><div class="wrap">
+<h1>抖音直播弹幕总结 · ${esc(room)}</h1>
+<div class="meta">${isoLocal(t0)} → ${isoLocal(last)} &nbsp;·&nbsp; 时长 ${Math.floor(dur / 60)} 分 ${dur % 60} 秒 &nbsp;·&nbsp; 共 ${events.length} 条事件</div>
+
+<div class="cards">
+  <div class="card"><div class="k">发言用户</div><div class="v">${Object.keys(chat).length}</div></div>
+  <div class="card"><div class="k">弹幕条数</div><div class="v">${counts.chat || 0}</div></div>
+  <div class="card"><div class="k">礼物件数</div><div class="v">${Object.values(giftTypes).reduce((a, b) => a + b, 0)}</div></div>
+  <div class="card"><div class="k">参与者总数</div><div class="v">${users.size}</div></div>
+</div>
+
+<h2>发言排行（按弹幕次数）</h2>
+<table><thead><tr><th>#</th><th>用户</th><th>弹幕</th><th>礼物 / 身份</th></tr></thead>
+<tbody>${rows || '<tr><td colspan="4">没有抓到发言</td></tr>'}</tbody></table>
+
+${silent.length ? `<h2>只送礼 / 只开身份（未发言）</h2>
+<table><thead><tr><th>用户</th><th>礼物 / 身份</th></tr></thead><tbody>${silentRows}</tbody></table>` : ''}
+
+${giftRows ? `<h2>礼物汇总</h2>
+<table><thead><tr><th>礼物</th><th>数量</th></tr></thead><tbody>${giftRows}</tbody></table>` : ''}
+
+<h2>弹幕流水</h2>
+<div>${flow || '<div class="fl">没有抓到内容</div>'}</div>
+
+<div class="foot">由「抖音直播弹幕采集」扩展在本机生成，数据未上传。</div>
+</div></body></html>`;
+  }
+
   function buildAll() {
     const events = S.events;
     if (!events.length) return { ok: false, error: '还没有采集到任何事件' };
@@ -394,6 +488,7 @@
       count: events.length,
       base,
       files: [
+        { name: `${base}_弹幕总结.html`, mime: 'text/html', text: buildHTML(events, S.room, S.t0) },
         { name: `${base}_直播记录.md`, mime: 'text/markdown', text: buildMarkdown(events, S.room, S.t0) },
         { name: `${base}_弹幕.csv`, mime: 'text/csv', text: buildCSV(events) },
         { name: `${base}_摘要.json`, mime: 'application/json', text: JSON.stringify(buildSummary(events, S.room, S.t0), null, 2) }
