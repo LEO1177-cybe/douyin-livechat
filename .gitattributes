@@ -1,0 +1,9 @@
+# 跨机器克隆时保持行尾一致：Windows 脚本 CRLF，Python 源码 LF
+* text=auto
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf

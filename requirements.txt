@@ -1,7 +1,14 @@
 rapidocr-onnxruntime==1.4.4
-onnxruntime-gpu==1.19.2
 numpy>=2,<3
 opencv-python-headless>=4.9
 pillow>=10
 windows-capture==2.0.1
 uiautomation>=2.0
+
+# ⚠ onnxruntime 不能写在这个文件里：
+# rapidocr-onnxruntime 依赖 plain onnxruntime，它和 onnxruntime-gpu 装进同一个
+# onnxruntime/ 目录会互相覆盖，GPU 直接失效（实测 140ms/帧 → 2.5s/帧）。
+# 正确装法用 setup.ps1；手动则二选一：
+#   有 NVIDIA 显卡（需 CUDA 12 + cudnn 9）：pip install onnxruntime-gpu==1.22.0
+#   无显卡 / 纯 CPU：                      pip install onnxruntime==1.22.0
+#   1.19 那代 CPU 内核极慢（det 2.8s/帧），1.22 只要 0.3s，别用旧版。

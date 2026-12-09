@@ -16,6 +16,31 @@
 | 跨 Agent 接入 | ✅ MCP + Skill + Plugin | 零依赖 stdio MCP Server（5 个工具）+ `SKILL.md` + `plugin.yaml` |
 | 回归测试 | ✅ `tests/test_replay.py` | 离线 286 帧回放验证 + 单元/HTTP/MCP 集成测试 |
 
+## 在新机器上安装（Windows 10 1903+ / 11）
+
+前置：Python 3.11+（推荐 3.12）、抖音 PC 客户端。
+
+```powershell
+git clone https://github.com/LEO1177-cybe/douyin-livechat.git
+cd douyin-livechat
+powershell -ExecutionPolicy Bypass -File .\setup.ps1            # 有 NVIDIA 显卡
+powershell -ExecutionPolicy Bypass -File .\setup.ps1 -CpuOnly   # 没显卡，纯 CPU
+```
+
+三个必踩的坑（`setup.ps1` 已经处理，手工装时务必注意）：
+
+1. **`rapidocr-onnxruntime` 必须加 `--no-deps`**：它依赖 plain `onnxruntime`，会和
+   `onnxruntime-gpu` 写进同一个 `onnxruntime/` 目录互相覆盖，GPU 直接失效（140 ms/帧 → 2.5 s/帧）。
+2. **别用 onnxruntime 1.19 那代 CPU 内核**：det 要 2.8 s/帧；1.22 只要 0.3 s。
+3. **GPU 需要 CUDA 12 + cuDNN 9**。不想装 CUDA 就把 `LIVECHAT_CUDA_DLL_DIR` 指向一个含
+   `cudnn_*.dll`/`cublas*.dll` 的目录（例如某个 PyTorch 环境的 `torch\lib`），否则自动回落 CPU。
+
+装完自检：
+
+```powershell
+.\livechat.cmd find-window        # 打开抖音进直播间、窗口最大化后跑，输出 RESULT {json}
+```
+
 ## 快速开始
 
 在 `D:\抖音弹幕采集` 目录下运行（可直接用 `livechat.cmd` 或 `.venv\Scripts\python.exe -m livechat`）：
