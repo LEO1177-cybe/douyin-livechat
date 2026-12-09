@@ -484,14 +484,6 @@
       return `<tr><td class="n">${i + 1}</td><td class="u">${esc(u)}</td><td class="c">${c}</td><td class="x">${ex.join(' ') || '—'}</td></tr>`;
     }).join('');
 
-    const silent = [...new Set([...Object.keys(gifts), ...Object.keys(roles)])].filter(u => !chat[u]);
-    const silentRows = silent.map(u => {
-      const ex = [];
-      for (const [g, n] of Object.entries(gifts[u] || {})) ex.push(`🎁 ${esc(g)}×${n}`);
-      for (const r of roles[u] || []) ex.push(`⭐ ${esc(r)}`);
-      return `<tr><td class="u">${esc(u)}</td><td class="x">${ex.join(' ') || '—'}</td></tr>`;
-    }).join('');
-
     const giftRows = Object.entries(giftTypes).sort((a, b) => b[1] - a[1])
       .map(([g, n]) => `<tr><td>${esc(g)}</td><td class="c">${n}</td></tr>`).join('');
 
@@ -501,15 +493,24 @@
       if (!byUser.has(e.user)) byUser.set(e.user, []);
       byUser.get(e.user).push(e);
     }
-    const userLines = ranked.map(([u, c]) => {
+    // 所有出现过的人（发言的、只送礼的、只开身份的、只关注/点赞的）
+    const allUsers = [...new Set(events.filter(e => e.user && e.kind !== 'enter').map(e => e.user))];
+    const gcount = u => Object.values(gifts[u] || {}).reduce((a, b) => a + b, 0);
+    const ordered = allUsers.sort((a, b) =>
+      (chat[b] || 0) - (chat[a] || 0) || gcount(b) - gcount(a) || a.localeCompare(b));
+
+    const userLines = ordered.map((u, ui) => {
       const list = byUser.get(u) || [];
       const lines = list.slice(0, 800).map((e, idx) => {
-        const body = e.kind === 'gift' ? `<span class="gg">送出 ${esc(e.gift)}×${e.n}</span>`
-          : e.kind === 'role' ? `<span class="gg">开通 ${esc(e.role)}</span>`
-          : e.kind === 'follow' ? `<span class="gg">关注了主播</span>`
-          : e.kind === 'rank' ? `<span class="gg">为主播点赞</span>`
+        // 不同事件用不同颜色：弹幕黑、礼物橙、身份紫、关注绿、点赞灰
+        const body = e.kind === 'gift' ? `<span class="cgift">🎁 送出 ${esc(e.gift)}×${e.n}</span>`
+          : e.kind === 'role' ? `<span class="crole">⭐ 开通了${esc(e.role)}</span>`
+          : e.kind === 'follow' ? `<span class="cfol">❤ 关注了主播</span>`
+          : e.kind === 'rank' ? `<span class="crank">为主播点赞</span>`
           : esc(e.text);
-        const head = idx === 0 ? `<span class="cn">${esc(u)}：</span>` : `<span class="cn"></span>`;
+        const head = idx === 0
+          ? `<span class="cn">${esc(u)}${chat[u] ? '' : `<i class="czero">（未发言）</i>`}：</span>`
+          : `<span class="cn"></span>`;
         return `<div class="cl">${head}<span class="ct">${body}</span><span class="ctime">${hhmmss(e.t)}</span></div>`;
       }).join('');
       const more = list.length > 800 ? `<div class="cl"><span class="cn"></span><span class="ct">…还有 ${list.length - 800} 条</span></div>` : '';
@@ -554,7 +555,11 @@
   .fl .ft { color: #9ca3af; margin-right: 8px; font-variant-numeric: tabular-nums; }
   .fu { color: #2e6df6; }
   .g { color: #d97706; }
-  .gg { color: #d97706; }
+  .cgift { color: #d97706; font-weight: 600; }
+  .crole { color: #7c3aed; font-weight: 600; }
+  .cfol { color: #059669; }
+  .crank { color: #9ca3af; }
+  .czero { color: #9ca3af; font-weight: 400; font-style: normal; font-size: 12px; }
   .ug { background: #fff; border-radius: 8px; padding: 10px 16px; margin-bottom: 10px;
         box-shadow: 0 1px 3px rgba(0,0,0,.06); }
   .cl { display: flex; align-items: baseline; gap: 6px; padding: 1px 0; font-size: 13.5px; line-height: 1.6; }
@@ -579,9 +584,6 @@
 <h2>发言排行（按弹幕次数）</h2>
 <table><thead><tr><th>#</th><th>用户</th><th>弹幕</th><th>礼物 / 身份</th></tr></thead>
 <tbody>${rows || '<tr><td colspan="4">没有抓到发言</td></tr>'}</tbody></table>
-
-${silent.length ? `<h2>只送礼 / 只开身份（未发言）</h2>
-<table><thead><tr><th>用户</th><th>礼物 / 身份</th></tr></thead><tbody>${silentRows}</tbody></table>` : ''}
 
 ${giftRows ? `<h2>礼物汇总</h2>
 <table><thead><tr><th>礼物</th><th>数量</th></tr></thead><tbody>${giftRows}</tbody></table>` : ''}
