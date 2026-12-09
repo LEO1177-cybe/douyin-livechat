@@ -100,6 +100,19 @@ async function exportFiles(onlyDoc) {
     : `已导出 ${r.count} 条事件，三个文件在「下载」文件夹。`;
 }
 
+$('btnDiag').onclick = async () => {
+  const r = await send({ type: 'dylc:diag' });
+  if (!r.ok) { $('hint').textContent = '诊断失败：' + (r.error || '未知'); return; }
+  const text = JSON.stringify({ when: new Date().toISOString(), n: r.n, unknowns: r.unknowns || [] }, null, 2);
+  const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  try {
+    await chrome.downloads.download({ url, filename: 'dylc_diag.json', saveAs: false });
+  } catch (e) {}
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  $('hint').textContent = `诊断已导出（${r.n} 条没认出来的行），文件在「下载」文件夹：dylc_diag.json`;
+};
+
 $('btnClear').onclick = async () => {
   if (!confirm('清空已采集的事件？导出前不要点。')) return;
   await send({ type: 'dylc:clear' });
