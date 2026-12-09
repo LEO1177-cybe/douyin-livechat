@@ -409,29 +409,9 @@
 
   function buildHTML(events, room, t0) {
     const { chat, gifts, roles, counts, giftTypes } = aggregate(events);
-    const users = new Set([...Object.keys(chat), ...Object.keys(gifts), ...Object.keys(roles)]);
     const last = events.length ? events[events.length - 1].t : now();
     const dur = Math.round((last - t0) / 1000);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-
-    const ranked = Object.entries(chat).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    const rows = ranked.map(([u, c], i) => {
-      const ex = [];
-      for (const [g, n] of Object.entries(gifts[u] || {}).sort((a, b) => b[1] - a[1])) ex.push(`🎁 ${esc(g)}×${n}`);
-      for (const r of roles[u] || []) ex.push(`⭐ ${esc(r)}`);
-      return `<tr><td class="n">${i + 1}</td><td class="u">${esc(u)}</td><td class="c">${c}</td><td class="x">${ex.join(' ') || '—'}</td></tr>`;
-    }).join('');
-
-    const silent = [...new Set([...Object.keys(gifts), ...Object.keys(roles)])].filter(u => !chat[u]);
-    const silentRows = silent.map(u => {
-      const ex = [];
-      for (const [g, n] of Object.entries(gifts[u] || {})) ex.push(`🎁 ${esc(g)}×${n}`);
-      for (const r of roles[u] || []) ex.push(`⭐ ${esc(r)}`);
-      return `<tr><td class="u">${esc(u)}</td><td class="x">${ex.join(' ') || '—'}</td></tr>`;
-    }).join('');
-
-    const giftRows = Object.entries(giftTypes).sort((a, b) => b[1] - a[1])
-      .map(([g, n]) => `<tr><td>${esc(g)}</td><td class="c">${n}</td></tr>`).join('');
 
     const byUser = new Map();
     for (const e of events) {
@@ -439,20 +419,39 @@
       if (!byUser.has(e.user)) byUser.set(e.user, []);
       byUser.get(e.user).push(e);
     }
-    const userLines = ranked.map(([u, c]) => {
-      const list = byUser.get(u) || [];
-      const lines = list.slice(0, 800).map((e, idx) => {
-        const body = e.kind === 'gift' ? `<span class="gg">送出 ${esc(e.gift)}×${e.n}</span>`
-          : e.kind === 'role' ? `<span class="gg">开通 ${esc(e.role)}</span>`
-          : e.kind === 'follow' ? `<span class="gg">关注了主播</span>`
-          : e.kind === 'rank' ? `<span class="gg">为主播点赞</span>`
-          : esc(e.text);
-        const head = idx === 0 ? `<span class="cn">${esc(u)}：</span>` : `<span class="cn"></span>`;
-        return `<div class="cl">${head}<span class="ct">${body}</span><span class="ctime">${hhmmss(e.t)}</span></div>`;
-      }).join('');
-      const more = list.length > 800 ? `<div class="cl"><span class="cn"></span><span class="ct">…还有 ${list.length - 800} 条</span></div>` : '';
-      return `<div class="ug">${lines}${more}</div>`;
+    const allUsers = [...new Set([...Object.keys(chat), ...Object.keys(gifts), ...Object.keys(roles)])];
+    const ordered = allUsers.sort((a, b) =>
+      (chat[b] || 0) - (chat[a] || 0) ||
+      (Object.values(gifts[b] || {}).reduce((x, y) => x + y, 0)) - (Object.values(gifts[a] || {}).reduce((x, y) => x + y, 0)) ||
+      a.localeCompare(b));
+
+    const roleCount = Object.values(roles).reduce((a, r) => a + r.length, 0);
+    const giftItems = Object.values(giftTypes).reduce((a, b) => a + b, 0);
+
+    const blocks = ordered.map(u => {
+      const msgs = (byUser.get(u) || []).filter(e => e.kind === 'chat').slice(0, 800);
+      const first = msgs[0];
+      const rest = msgs.slice(1).map(e =>
+        `<div class="msg">${esc(e.text)}<span class="ctime">${hhmmss(e.t)}</span></div>`).join('');
+      const over = msgs.length > 800 ? `<div class="msg more">…还有 ${msgs.length - 800} 条</div>` : '';
+      const head = `<div class="uname">${esc(u)}：<span class="txt">${first ? esc(first.text) : '（未发言）'}</span>` +
+                   `${first ? `<span class="ctime">${hhmmss(first.t)}</span>` : ''}</div>`;
+      const giftList = Object.entries(gifts[u] || {}).sort((a, b) => b[1] - a[1])
+        .map(([g, n]) => `${esc(g)}×${n}`).join('、');
+      const giftCount = Object.values(gifts[u] || {}).reduce((a, b) => a + b, 0);
+      const roleStr = (roles[u] || []).map(r => `开通了${esc(r)}`).join('、');
+      return `<div class="urow">
+  <div class="uleft">${head}${rest}${over}</div>
+  <div class="uright">
+    <div class="ucnt">${chat[u] || 0} 条</div>
+    ${giftCount ? `<div class="ustat">礼物数量：${giftCount} 件</div><div class="ugift">${giftList}</div>` : '<div class="ustat">未送礼</div>'}
+    ${roleStr ? `<div class="urole">${roleStr}</div>` : ''}
+  </div>
+</div>`;
     }).join('');
+
+    const giftRows = Object.entries(giftTypes).sort((a, b) => b[1] - a[1])
+      .map(([g, n]) => `<tr><td>${esc(g)}</td><td class="c">${n}</td></tr>`).join('');
 
     const flow = events.filter(e => e.kind !== 'enter').map(e => {
       const tag = e.kind === 'gift' ? `<b class="g">[礼物]</b> ${esc(e.user)} 送出 ${esc(e.gift)}×${e.n}`
@@ -465,67 +464,63 @@
 
     return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>抖音直播弹幕总结 · ${esc(room)}</title>
+<title>弹幕蜘蛛 · ${esc(room)}</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 32px 20px 60px; background: #f6f7f9; color: #1b1d23;
+  body { margin: 0; padding: 26px 20px 60px; background: #f6f7f9; color: #1b1d23;
          font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
-  .wrap { max-width: 960px; margin: 0 auto; }
-  h1 { font-size: 22px; margin: 0 0 6px; }
-  .meta { color: #6b7280; font-size: 13px; margin-bottom: 26px; }
-  h2 { font-size: 16px; margin: 30px 0 10px; padding-left: 10px; border-left: 4px solid #2e6df6; }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  .statbar { background: #fff; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px;
+             box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .statbar .room { font-size: 19px; font-weight: 700; margin-bottom: 8px; }
+  .statbar .stats { display: flex; flex-wrap: wrap; gap: 6px 26px; color: #4b5563; font-size: 13px; }
+  .statbar .stats b { color: #111827; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .statbar .dim { color: #9ca3af; font-size: 12px; }
+  h2 { font-size: 15px; margin: 26px 0 10px; padding-left: 10px; border-left: 4px solid #2e6df6; }
+  .ulist { display: flex; flex-direction: column; gap: 10px; }
+  .urow { display: flex; gap: 16px; background: #fff; border-radius: 10px; padding: 12px 18px;
+          box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .uleft { flex: 1; min-width: 0; }
+  .uright { flex: 0 0 186px; text-align: right; border-left: 1px dashed #eef0f4; padding-left: 14px;
+            font-size: 12.5px; color: #6b7280; }
+  .uname { color: #2e6df6; font-weight: 700; font-size: 14px; }
+  .uname .txt { color: #1b1d23; font-weight: 400; }
+  .msg { padding-left: 1.4em; color: #1b1d23; font-size: 13.5px; }
+  .ctime { color: #ccd0d8; font-size: 11px; margin-left: 8px; font-variant-numeric: tabular-nums; }
+  .more { color: #9ca3af; }
+  .ucnt { font-size: 19px; font-weight: 700; color: #111827; font-variant-numeric: tabular-nums; }
+  .ustat { margin-top: 2px; }
+  .ugift { color: #d97706; }
+  .urole { color: #7c3aed; margin-top: 2px; }
   table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden;
           box-shadow: 0 1px 3px rgba(0,0,0,.06); font-size: 13.5px; }
-  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid #eef0f4; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #eef0f4; }
   th { background: #fafbfc; font-weight: 600; color: #4b5563; }
-  tr:last-child td { border-bottom: 0; }
-  td.n { width: 46px; color: #9ca3af; font-variant-numeric: tabular-nums; }
-  td.c { width: 70px; font-variant-numeric: tabular-nums; font-weight: 600; }
-  td.u { font-weight: 600; color: #111827; }
-  td.x { color: #4b5563; }
-  .cards { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
-  .card { flex: 1; min-width: 130px; background: #fff; border-radius: 8px; padding: 12px 14px;
-          box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-  .card .k { color: #6b7280; font-size: 12px; }
-  .card .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  td.c { width: 80px; font-variant-numeric: tabular-nums; font-weight: 600; }
   .fl { padding: 3px 0; border-bottom: 1px dashed #f0f2f5; font-size: 13px; }
   .fl .ft { color: #9ca3af; margin-right: 8px; font-variant-numeric: tabular-nums; }
   .fu { color: #2e6df6; }
   .g { color: #d97706; }
-  .gg { color: #d97706; }
-  .ug { background: #fff; border-radius: 8px; padding: 10px 16px; margin-bottom: 10px;
-        box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-  .cl { display: flex; align-items: baseline; gap: 6px; padding: 1px 0; font-size: 13.5px; line-height: 1.6; }
-  .cn { flex: 0 0 9em; text-align: right; color: #2e6df6; font-weight: 600; white-space: nowrap;
-        overflow: hidden; text-overflow: ellipsis; }
-  .ct { flex: 1; word-break: break-word; }
-  .ctime { flex: 0 0 auto; color: #ccd0d8; font-size: 11px; font-variant-numeric: tabular-nums; }
   details summary { cursor: pointer; color: #6b7280; font-size: 13px; margin-bottom: 8px; }
   .foot { margin-top: 40px; color: #9ca3af; font-size: 12px; }
-  @media print { body { background: #fff; padding: 0; } table, .card { box-shadow: none; } }
+  @media print { body { background: #fff; padding: 0; } .urow, .statbar, table { box-shadow: none; } }
 </style></head><body><div class="wrap">
-<h1>抖音直播弹幕总结 · ${esc(room)}</h1>
-<div class="meta">${isoLocal(t0)} → ${isoLocal(last)} &nbsp;·&nbsp; 时长 ${Math.floor(dur / 60)} 分 ${dur % 60} 秒 &nbsp;·&nbsp; 共 ${events.length} 条事件</div>
 
-<div class="cards">
-  <div class="card"><div class="k">发言用户</div><div class="v">${Object.keys(chat).length}</div></div>
-  <div class="card"><div class="k">弹幕条数</div><div class="v">${counts.chat || 0}</div></div>
-  <div class="card"><div class="k">礼物件数</div><div class="v">${Object.values(giftTypes).reduce((a, b) => a + b, 0)}</div></div>
-  <div class="card"><div class="k">参与者总数</div><div class="v">${users.size}</div></div>
+<div class="statbar">
+  <div class="room">弹幕蜘蛛：${esc(room)}</div>
+  <div class="stats">
+    <span>发言用户总数：<b>${Object.keys(chat).length}</b></span>
+    <span>弹幕总条数：<b>${counts.chat || 0}</b></span>
+    <span>礼物总数：<b>${giftItems}</b></span>
+    <span>开通会员/星守护总数：<b>${roleCount}</b></span>
+    <span class="dim">${isoLocal(t0)} · 时长 ${Math.floor(dur / 60)} 分 ${dur % 60} 秒</span>
+  </div>
 </div>
 
-<h2>发言排行（按弹幕次数）</h2>
-<table><thead><tr><th>#</th><th>用户</th><th>弹幕</th><th>礼物 / 身份</th></tr></thead>
-<tbody>${rows || '<tr><td colspan="4">没有抓到发言</td></tr>'}</tbody></table>
-
-${silent.length ? `<h2>只送礼 / 只开身份（未发言）</h2>
-<table><thead><tr><th>用户</th><th>礼物 / 身份</th></tr></thead><tbody>${silentRows}</tbody></table>` : ''}
+<div class="ulist">${blocks || '<div class="urow"><div class="uleft"><div class="uname">没有抓到弹幕</div></div></div>'}</div>
 
 ${giftRows ? `<h2>礼物汇总</h2>
 <table><thead><tr><th>礼物</th><th>数量</th></tr></thead><tbody>${giftRows}</tbody></table>` : ''}
-
-<h2>弹幕（按用户，条数从多到少）</h2>
-${userLines || '<div class="ug">没有抓到弹幕</div>'}
 
 <h2>全量流水（按时间）</h2>
 <details><summary>展开 ${events.length} 条</summary>
