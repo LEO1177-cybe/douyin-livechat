@@ -104,7 +104,7 @@
       user = user.replace(/[\s·\-—:：,，]+$/, '');
       user = user.replace(/(?:送出了?|送了?|赠送了?|送给主播|点亮了?|加入了?|开通了?|获得了?|续费了?|购买了?|领取了?|抽中了?|赢得了?)$/, '');
     }
-    user = user.trim();
+    user = user.replace(/^[\d.]+\s*钻\s*/, '').trim();
     if (!user || user.length > 24) return null;
     let n = 1;
     const cm = t.match(/[×xX*]\s*(\d+)/);
@@ -149,7 +149,8 @@
       const nm = gift.match(/^(.+?)\s*(\d+)$/);
       if (nm && !m[3]) gift = nm[1];
       gift = canonGift(gift) || altGift(el) || '礼物';
-      if (user) return { kind: 'gift', user, gift, n: Math.max(1, n) };
+      const u2 = user.replace(/^[\d.]+\s*钻\s*/, '').trim();
+      if (u2) return { kind: 'gift', user: u2, gift, n: Math.max(1, n) };
     }
 
     // 3) 开通/续费身份（必须排在礼物兜底之前，否则「开通了月度会员」会被当成送礼）
@@ -180,7 +181,12 @@
     return [ev.kind, ev.user, ev.text || '', ev.gift || '', ev.n || 1].join('|');
   }
 
+  const isPrice = u => /^[\d.]+\s*钻$/.test(String(u || '').trim()) || /^[\d.]+\s*[钻币]$/.test(String(u || '').trim());
+
   function push(ev, el) {
+    // 价格被误当成用户名/礼物名的一律丢掉
+    if (ev.user && isPrice(ev.user)) return false;
+    if (ev.gift && isPrice(ev.gift)) return false;
     // 去重：同一条内容 + 同一 y 坐标，10 秒内只算一次（React 重渲染会重复插入同一行）
     let y = 0;
     try { y = Math.round((el && el.getBoundingClientRect().y || 0) / 4); } catch (e) {}
@@ -504,22 +510,14 @@
       if (!byUser.has(e.user)) byUser.set(e.user, []);
       byUser.get(e.user).push(e);
     }
-    // 所有出现过的人（发言的、只送礼的、只开身份的、只关注/点赞的）
-    const allUsers = [...new Set(events.filter(e => e.user && e.kind !== 'enter').map(e => e.user))];
+    // 只列发言过的人；只送礼没说话的不再单独占一块（礼物看汇总表）
     const gcount = u => Object.values(gifts[u] || {}).reduce((a, b) => a + b, 0);
-    const giftEvts = u => (byUser.get(u) || []).filter(e => e.kind === 'gift').length;
-    // 名次 = 发言条数 + 送礼条数（只送礼没发言的人也有名次，不会沉底）
-    const score = u => (chat[u] || 0) + giftEvts(u);
-    const ordered = allUsers.sort((a, b) =>
-      score(b) - score(a) || gcount(b) - gcount(a) || a.localeCompare(b));
+    const ordered = Object.keys(chat).sort((a, b) =>
+      chat[b] - chat[a] || gcount(b) - gcount(a) || a.localeCompare(b));
 
     const userLines = ordered.map(u => {
       // 发言块里只放弹幕原文，礼物/身份/关注交给礼物汇总
       const list = (byUser.get(u) || []).filter(e => e.kind === 'chat');
-      if (!list.length) {
-        return `<div class="ug"><div class="cl"><span class="cn">${esc(u)}：</span>` +
-               `<span class="ct czero">（只送了礼物 / 未发言）</span></div></div>`;
-      }
       const lines = list.slice(0, 800).map((e, idx) => {
         const head = idx === 0 ? `<span class="cn">${esc(u)}：</span>` : `<span class="cn"></span>`;
         return `<div class="cl">${head}<span class="ct">${esc(e.text)}</span><span class="ctime">${hhmmss(e.t)}</span></div>`;
