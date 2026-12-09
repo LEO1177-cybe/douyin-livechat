@@ -1,0 +1,406 @@
+/* 抖音直播弹幕采集 · content script
+ *
+ * 为什么不用 class 选择器：抖音每次构建都会重新生成 hash class（pHyWCPl7 这种），
+ * 硬编码必然失效。这里改为「按文本形态识别」：
+ *      用户：内容           → chat
+ *      用户 送出 礼物 ×N     → gift
+ *      用户 来了             → enter
+ *      用户 关注了主播        → follow
+ *      用户 开通了X会员       → role
+ * 再配合「学习评论区容器」：统计新增节点落在哪个父容器里，命中最多的那个当评论区，
+ * 之后只收该容器内的节点，避免把排行榜/礼物栏的字也当成弹幕。
+ */
+(() => {
+  if (window.__dylc) return;
+
+  const GIFT_WORDS = [
+    '小心心', '玫瑰', '抖音1号', '嘉年华', '火箭', '跑车', '热气球', '比心兔兔', '私人飞机',
+    '粉丝团灯牌', '灯牌', '点亮粉丝团', '粉丝团', '为你打call', '为你加冕', '荣耀之巅',
+    '星夜之约', '星光织梦', '星之所向', '星海倾城', '乘风破浪', '披荆斩棘', '携手登顶',
+    '鼓力全开', '棒棒糖', '大啤酒', '炸鸡', '花花', '神秘人'
+  ];
+
+  const S = window.__dylc = {
+    running: false,
+    t0: 0,
+    events: [],
+    seen: new Map(),      // dedupe: key -> ts
+    votes: new Map(),     // parentEl -> hit count
+    chatRoot: null,
+    rootEl: null,
+    observer: null,
+    room: '',
+    processed: new WeakSet()
+  };
+
+  const now = () => Date.now();
+  const MAX_EVENTS = 60000;
+
+  // ---------- 文本 → 事件 ----------
+  function classify(raw) {
+    const t = (raw || '').replace(/\s+/g, ' ').trim();
+    if (!t || t.length > 180) return null;
+    // 计时器 / 时长 之类的时间文本不要
+    if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(t)) return null;
+
+    // 1) 带冒号的「用户：内容」一律先判为弹幕。
+    //    顺序很关键：如果先判送礼/进场，「陈泽：我送出过礼物吗」会被当成送礼、
+    //    「王五：来了来了」会被当成进场事件。
+    let m = t.match(/^(.{1,24}?)\s*[：:]\s*(.{1,150})$/s);
+    if (m) {
+      const user = m[1].trim();
+      const text = m[2].trim();
+      if (!user || !text) return null;
+      if (/^\d{1,2}:\d{2}$/.test(user) || /在线观众|贡献用户|等级用户|全部/.test(user)) return null;
+      return { kind: 'chat', user, text };
+    }
+
+    // 2) 送礼：用户 送出了/送出/赠送 礼物[ ×N]
+    m = t.match(/^(.{1,24}?)\s*(?:送出了?|赠送了?|送给主播)\s*(.{1,24}?)(?:\s*[×xX*]\s*(\d+))?$/);
+    if (m) {
+      const user = m[1].trim();
+      let gift = (m[2] || '').trim();
+      const n = m[3] ? parseInt(m[3], 10) : 1;
+      const nm = gift.match(/^(.+?)\s*(\d+)$/);
+      if (nm && !m[3]) gift = nm[1];
+      if (user && gift) return { kind: 'gift', user, gift, n: Math.max(1, n) };
+    }
+
+    // 3) 开通/续费身份
+    m = t.match(/^(.{1,24}?)\s*(?:开通了?|成为|续费了?|升级为)\s*(.{1,20}?(?:会员|守护|灯牌|团|舰长|贵族|星))/);
+    if (m) return { kind: 'role', user: m[1].trim(), role: m[2].trim() };
+
+    // 4) 进场
+    m = t.match(/^(.{1,24}?)\s*(?:来了|进入了?直播间|来啦)$/);
+    if (m) return { kind: 'enter', user: m[1].trim() };
+
+    // 5) 关注
+    m = t.match(/^(.{1,24}?)\s*(?:关注了?主播|关注了直播间)/);
+    if (m) return { kind: 'follow', user: m[1].trim() };
+
+    // 6) 点赞
+    if (/为主播点赞了|点赞了主播/.test(t)) {
+      const mm = t.match(/^(.{1,24}?)\s*(?:为|给)?主播点赞/);
+      if (mm) return { kind: 'rank', user: mm[1].trim(), text: t };
+    }
+
+    return null;
+  }
+
+  function sigOf(ev) {
+    return [ev.kind, ev.user, ev.text || '', ev.gift || '', ev.n || 1].join('|');
+  }
+
+  function push(ev, el) {
+    // 去重：同一条内容 + 同一 y 坐标，10 秒内只算一次（React 重渲染会重复插入同一行）
+    let y = 0;
+    try { y = Math.round((el && el.getBoundingClientRect().y || 0) / 4); } catch (e) {}
+    const key = sigOf(ev) + '|' + y;
+    const ts = now();
+    const last = S.seen.get(key);
+    if (last && ts - last < 10000) return false;
+    S.seen.set(key, ts);
+    if (S.seen.size > 5000) {
+      for (const [k, v] of S.seen) { if (ts - v > 30000) S.seen.delete(k); }
+    }
+
+    ev.t = ts;
+    S.events.push(ev);
+    if (S.events.length > MAX_EVENTS) S.events.splice(0, S.events.length - MAX_EVENTS);
+    return true;
+  }
+
+  // ---------- 评论区学习 ----------
+  function voteRoot(el) {
+    const p = el.parentElement;
+    if (!p) return;
+    const c = (S.votes.get(p) || 0) + 1;
+    S.votes.set(p, c);
+    if (!S.chatRoot || c > (S.votes.get(S.chatRoot) || 0) + 5) S.chatRoot = p;
+  }
+
+  function inChatArea(el) {
+    if (!S.chatRoot) return true;
+    return S.chatRoot.contains(el) || el.contains(S.chatRoot);
+  }
+
+  /* 备用解析：有些页面把「昵称」「内容」拆成两个子元素，innerText 里没有冒号。
+     只在已确定评论区之后启用，避免把别的 UI 拆错。 */
+  function classifyStructured(el) {
+    if (!S.chatRoot || !S.chatRoot.contains(el)) return null;
+    const kids = [...el.children].filter(k => ((k.innerText || '').trim().length > 0));
+    if (kids.length < 2) return null;
+    const user = (kids[0].innerText || '').trim();
+    const text = kids.slice(1).map(k => (k.innerText || '').trim()).filter(Boolean).join(' ').trim();
+    if (!user || !text) return null;
+    if (user.length > 24 || text.length > 150) return null;
+    if (/[：:]$/.test(user)) return null;
+    if (/^\d{1,2}:\d{2}/.test(user)) return null;
+    if (/在线观众|贡献用户|等级用户/.test(user)) return null;
+    return { kind: 'chat', user, text };
+  }
+
+  // ---------- 处理新增节点 ----------
+  function handleElement(el) {
+    if (!el || el.nodeType !== 1) return;
+    if (S.processed.has(el)) return;
+    if (el.id && el.id.startsWith('dylc')) return;
+
+    // 太高的容器不是单行
+    let rect;
+    try { rect = el.getBoundingClientRect(); } catch (e) { return; }
+    if (rect.height > 140 || rect.width < 60) return;
+
+    const ev = classify(el.innerText) || classifyStructured(el);
+    if (!ev) return;
+    if (!inChatArea(el)) return;
+
+    if (push(ev, el)) {
+      voteRoot(el);
+      S.processed.add(el);
+      if (S.events.length % 5 === 1) persist();
+    }
+  }
+
+  function walk(root) {
+    if (!root || root.nodeType !== 1) return;
+    handleElement(root);
+    // 只有「容器」才往下钻，避免每层都算一遍
+    if (root.children && root.children.length && root.children.length <= 40) {
+      for (const k of root.children) { if (!S.processed.has(k)) handleElement(k); }
+    }
+  }
+
+  function onMutations(muts) {
+    if (!S.running) return;
+    for (const m of muts) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        walk(n);
+      }
+    }
+  }
+
+  // ---------- 生命周期 ----------
+  function start() {
+    if (S.running) return;
+    S.running = true;
+    S.t0 = S.t0 || now();
+    S.chatRoot = null;
+    S.votes.clear();
+    S.room = (document.title || '').replace(/\s*-\s*抖音.*$/, '').trim() || ('room' + (location.pathname.match(/\d+/) || [''])[0]);
+    if (S.observer) S.observer.disconnect();
+    S.observer = new MutationObserver(onMutations);
+    S.observer.observe(document.body, { childList: true, subtree: true });
+    // 先把已经渲染出来的历史行扫一遍（只取当前可见的，作为起点）
+    try { for (const el of document.body.querySelectorAll('div')) handleElement(el); } catch (e) {}
+    persist();
+    console.log('[dylc] 开始采集', S.room);
+  }
+
+  function stop() {
+    if (!S.running) return;
+    S.running = false;
+    if (S.observer) { S.observer.disconnect(); S.observer = null; }
+    persist();
+    console.log('[dylc] 停止采集，共', S.events.length, '条');
+  }
+
+  // ---------- 持久化 ----------
+  let persistTimer = null;
+  function persist() {
+    if (persistTimer) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      try {
+        chrome.storage.local.set({
+          dylc: {
+            running: S.running, t0: S.t0, room: S.room,
+            events: S.events.slice(-20000), total: S.events.length, ts: now()
+          }
+        });
+      } catch (e) {}
+    }, 800);
+  }
+
+  // ---------- 导出 ----------
+  const pad = n => String(n).padStart(2, '0');
+  const hhmmss = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+  const isoLocal = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${hhmmss(t)}`; };
+
+  function aggregate(events) {
+    const chat = {}, gifts = {}, roles = {}, counts = { chat:0, gift:0, enter:0, follow:0, role:0, rank:0, sys:0 };
+    const giftTypes = {};
+    for (const e of events) {
+      counts[e.kind] = (counts[e.kind] || 0) + 1;
+      if (!e.user) continue;
+      if (e.kind === 'chat') chat[e.user] = (chat[e.user] || 0) + 1;
+      if (e.kind === 'gift') {
+        gifts[e.user] = gifts[e.user] || {};
+        gifts[e.user][e.gift] = (gifts[e.user][e.gift] || 0) + (e.n || 1);
+        giftTypes[e.gift] = (giftTypes[e.gift] || 0) + (e.n || 1);
+      }
+      if (e.kind === 'role') {
+        roles[e.user] = roles[e.user] || [];
+        if (!roles[e.user].includes(e.role)) roles[e.user].push(e.role);
+      }
+    }
+    return { chat, gifts, roles, counts, giftTypes };
+  }
+
+  function buildMarkdown(events, room, t0) {
+    const { chat, gifts, roles, counts, giftTypes } = aggregate(events);
+    const users = new Set([...Object.keys(chat), ...Object.keys(gifts), ...Object.keys(roles)]);
+    const last = events.length ? events[events.length - 1].t : now();
+    const dur = Math.round((last - t0) / 1000);
+    const out = [];
+    out.push(`# 抖音直播弹幕记录 · ${room}\n`);
+    out.push(`- 直播间：${room}`);
+    out.push(`- 开始：${isoLocal(t0)}`);
+    out.push(`- 结束：${isoLocal(last)}`);
+    out.push(`- 时长：${Math.floor(dur / 60)} 分 ${dur % 60} 秒`);
+    out.push(`- 事件：${events.length} 条（弹幕 ${counts.chat || 0} / 礼物 ${counts.gift || 0} / 进场 ${counts.enter || 0} / 身份 ${counts.role || 0}）\n`);
+
+    out.push('## 发言排行（按弹幕次数）\n');
+    out.push('| # | 用户 | 弹幕 | 礼物 / 身份 |');
+    out.push('|---|---|---|---|');
+    const ranked = Object.entries(chat).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    ranked.forEach(([u, c], i) => {
+      const ex = [];
+      for (const [g, n] of Object.entries(gifts[u] || {}).sort((a, b) => b[1] - a[1])) ex.push(`🎁 ${g}×${n}`);
+      for (const r of roles[u] || []) ex.push(`⭐ ${r}`);
+      out.push(`| ${i + 1} | ${u} | ${c} | ${ex.join('；') || '—'} |`);
+    });
+
+    const silent = [...new Set([...Object.keys(gifts), ...Object.keys(roles)])].filter(u => !chat[u]);
+    if (silent.length) {
+      out.push('\n### 只送礼/只开身份（未发言）\n');
+      out.push('| 用户 | 礼物 / 身份 |');
+      out.push('|---|---|');
+      for (const u of silent) {
+        const ex = [];
+        for (const [g, n] of Object.entries(gifts[u] || {})) ex.push(`🎁 ${g}×${n}`);
+        for (const r of roles[u] || []) ex.push(`⭐ ${r}`);
+        out.push(`| ${u} | ${ex.join('；') || '—'} |`);
+      }
+    }
+
+    if (Object.keys(giftTypes).length) {
+      out.push('\n## 礼物汇总\n');
+      out.push('| 礼物 | 数量 |');
+      out.push('|---|---|');
+      for (const [g, n] of Object.entries(giftTypes).sort((a, b) => b[1] - a[1])) out.push(`| ${g} | ${n} |`);
+    }
+
+    out.push('\n## 统计\n');
+    out.push('| 项 | 值 |');
+    out.push('|---|---|');
+    out.push(`| 发言用户数 | ${Object.keys(chat).length} |`);
+    out.push(`| 参与者总数 | ${users.size} |`);
+    out.push(`| 弹幕条数 | ${counts.chat || 0} |`);
+    out.push(`| 礼物件数 | ${Object.values(giftTypes).reduce((a, b) => a + b, 0)} |`);
+    out.push(`| 进场次数 | ${counts.enter || 0} |`);
+
+    out.push('\n## 弹幕流水\n');
+    for (const e of events) {
+      if (e.kind === 'enter') continue;
+      const tag = e.kind === 'gift' ? `[礼物] ${e.user} 送出 ${e.gift}×${e.n}`
+        : e.kind === 'role' ? `[身份] ${e.user} 开通 ${e.role}`
+        : e.kind === 'follow' ? `[关注] ${e.user}`
+        : e.kind === 'rank' ? `[点赞] ${e.user}`
+        : `${e.user}：${e.text}`;
+      out.push(`- [${hhmmss(e.t)}] ${tag}`);
+    }
+    return out.join('\n') + '\n';
+  }
+
+  function buildCSV(events) {
+    const esc = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+    const lines = ['时间,类型,用户,内容,礼物,数量'];
+    for (const e of events) {
+      if (e.kind === 'enter') continue;
+      lines.push([hhmmss(e.t), e.kind, e.user, e.text || '', e.gift || '', e.gift ? (e.n || 1) : ''].map(esc).join(','));
+    }
+    return '\uFEFF' + lines.join('\r\n') + '\r\n';
+  }
+
+  function buildSummary(events, room, t0) {
+    const { chat, gifts, roles, counts, giftTypes } = aggregate(events);
+    const users = new Set([...Object.keys(chat), ...Object.keys(gifts), ...Object.keys(roles)]);
+    const last = events.length ? events[events.length - 1].t : now();
+    const ranking = [...users].map(u => ({
+      user: u, chat: chat[u] || 0, gifts: gifts[u] || {}, gift_items: Object.values(gifts[u] || {}).reduce((a, b) => a + b, 0), roles: roles[u] || []
+    })).sort((a, b) => b.chat - a.chat || b.gift_items - a.gift_items || a.user.localeCompare(b.user))
+      .map((r, i) => ({ rank: i + 1, ...r }));
+    return {
+      source: 'douyin-web-extension',
+      room,
+      started_at: isoLocal(t0),
+      ended_at: isoLocal(last),
+      duration_s: Math.round((last - t0) / 1000),
+      totals: { events: events.length, ...counts, unique_users: users.size,
+                gifts_by_type: Object.fromEntries(Object.entries(giftTypes).sort((a, b) => b[1] - a[1])) },
+      ranking
+    };
+  }
+
+  function download(name, text, mime) {
+    const blob = new Blob([text], { type: mime + ';charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 5000);
+  }
+
+  function exportAll() {
+    const events = S.events;
+    if (!events.length) return { ok: false, error: '还没有采集到任何事件' };
+    const stamp = (() => { const d = new Date(S.t0 || now()); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`; })();
+    const base = `抖音弹幕_${stamp}`;
+    download(`${base}_直播记录.md`, buildMarkdown(events, S.room, S.t0), 'text/markdown');
+    setTimeout(() => download(`${base}_弹幕.csv`, buildCSV(events), 'text/csv'), 300);
+    setTimeout(() => download(`${base}_摘要.json`, JSON.stringify(buildSummary(events, S.room, S.t0), null, 2), 'application/json'), 600);
+    return { ok: true, count: events.length };
+  }
+
+  // ---------- 与 popup 通信 ----------
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    try {
+      if (msg.type === 'dylc:status') {
+        sendResponse({ ok: true, running: S.running, count: S.events.length, room: S.room, t0: S.t0,
+                       recent: S.events.slice(-6), hasChatRoot: !!S.chatRoot });
+      } else if (msg.type === 'dylc:start') {
+        start(); sendResponse({ ok: true, running: S.running });
+      } else if (msg.type === 'dylc:stop') {
+        stop(); sendResponse({ ok: true, running: S.running, count: S.events.length });
+      } else if (msg.type === 'dylc:export') {
+        sendResponse(exportAll());
+      } else if (msg.type === 'dylc:clear') {
+        S.events = []; S.seen.clear(); S.t0 = S.running ? now() : 0; persist();
+        sendResponse({ ok: true });
+      } else {
+        sendResponse({ ok: false, error: 'unknown' });
+      }
+    } catch (e) {
+      sendResponse({ ok: false, error: String(e) });
+    }
+    return true;
+  });
+
+  // 页面刷新后自动接着采集（如果上次是在运行状态）
+  try {
+    chrome.storage.local.get('dylc', r => {
+      const st = r && r.dylc;
+      if (st && st.running && st.events && st.events.length) {
+        S.events = st.events; S.t0 = st.t0 || now(); S.room = st.room || '';
+        start();
+      }
+    });
+  } catch (e) {}
+
+  console.log('[dylc] content script ready');
+  // 调试用句柄（控制台里 __dylc._start() 可手动起）
+  S._start = start; S._stop = stop; S._export = exportAll;
+  S._debug = { buildMarkdown, buildCSV, buildSummary, element: () => S.chatRoot };
+})();

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; width: 320px; padding: 14px;
+    font: 13px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #17181c; color: #e8e8ea;
+  }
+  h1 { margin: 0 0 10px; font-size: 14px; font-weight: 600; letter-spacing: .3px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #555; }
+  .dot.on { background: #2ecc71; box-shadow: 0 0 8px #2ecc7188; }
+  .muted { color: #8b8d96; }
+  .stat { margin: 10px 0 4px; display: flex; align-items: baseline; gap: 6px; }
+  .num { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 8px; }
+  button {
+    padding: 8px 10px; border-radius: 8px; border: 1px solid #2c2e36;
+    background: #22242b; color: #e8e8ea; font-size: 13px; cursor: pointer;
+  }
+  button:hover { background: #2a2d36; }
+  button.primary { background: #2e6df6; border-color: #2e6df6; }
+  button.primary:hover { background: #3d79ff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .wide { grid-column: span 2; }
+  #recent { margin-top: 8px; max-height: 168px; overflow: auto; border-top: 1px solid #262830; padding-top: 8px; }
+  .ev { display: flex; gap: 6px; padding: 2px 0; font-size: 12px; }
+  .ev .t { color: #6b6d76; flex: none; }
+  .ev .u { color: #79b8ff; flex: none; max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ev .x { color: #c9cbd2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hint { margin-top: 10px; font-size: 11px; color: #6b6d76; line-height: 1.45; }
+  .empty { color: #6b6d76; font-size: 12px; padding: 6px 0; }
+</style>
+</head>
+<body>
+  <h1>抖音直播弹幕采集</h1>
+  <div class="row"><span class="dot" id="dot"></span><span id="state">未运行</span></div>
+  <div class="stat"><span class="num" id="count">0</span><span class="muted">条事件</span></div>
+  <div class="muted" id="room" style="font-size:12px"></div>
+
+  <div class="btns">
+    <button id="btnStart" class="primary">开始采集</button>
+    <button id="btnStop">停止</button>
+    <button id="btnExport" class="wide">结束并导出（md / csv / json）</button>
+    <button id="btnClear" class="wide">清空已采集</button>
+  </div>
+
+  <div id="recent"></div>
+  <div class="hint" id="hint">
+    在抖音网页版直播间里点「开始采集」。数据只存在本机浏览器里，不上传。
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

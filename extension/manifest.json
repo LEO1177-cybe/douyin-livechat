@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "抖音直播弹幕采集",
+  "version": "0.1.0",
+  "description": "在本机记录抖音网页版直播间的弹幕、礼物、进场与身份，一键导出 Markdown / CSV / JSON。数据不上传，不碰账号密码。",
+  "permissions": ["storage", "downloads"],
+  "host_permissions": [
+    "https://live.douyin.com/*",
+    "https://www.douyin.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://live.douyin.com/*", "https://www.douyin.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "抖音弹幕采集"
+  }
+}
