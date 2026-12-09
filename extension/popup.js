@@ -73,14 +73,32 @@ $('btnStop').onclick = async () => {
   setTimeout(refresh, 200);
 };
 
-$('btnExport').onclick = async () => {
-  const r = await send({ type: 'dylc:export' });
+$('btnDoc').onclick = () => exportFiles(true);
+$('btnAll').onclick = () => exportFiles(false);
+
+async function exportFiles(onlyDoc) {
+  const r = await send({ type: 'dylc:data' });
   if (!r.ok) {
     $('hint').textContent = '导出失败：' + (r.error || '未知');
-  } else {
-    $('hint').textContent = `已导出 ${r.count} 条事件（3 个文件已下载）。`;
+    return;
   }
-};
+  const files = onlyDoc ? r.files.slice(0, 1) : r.files;
+  for (const f of files) {
+    const blob = new Blob([f.text], { type: f.mime + ';charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    try {
+      // onlyDoc 时弹「另存为」，选一次桌面，Chrome 以后就记住这个位置
+      await chrome.downloads.download({ url, filename: f.name, saveAs: onlyDoc });
+    } catch (e) {
+      $('hint').textContent = '已取消或下载失败：' + (e && e.message ? e.message : e);
+      return;
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+  }
+  $('hint').textContent = onlyDoc
+    ? `已导出 ${r.count} 条事件。若刚才选了桌面，文件就在桌面（Chrome 会记住位置）。`
+    : `已导出 ${r.count} 条事件，三个文件在「下载」文件夹。`;
+}
 
 $('btnClear').onclick = async () => {
   if (!confirm('清空已采集的事件？导出前不要点。')) return;

@@ -383,15 +383,22 @@
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 5000);
   }
 
-  function exportAll() {
+  function buildAll() {
     const events = S.events;
     if (!events.length) return { ok: false, error: '还没有采集到任何事件' };
-    const stamp = (() => { const d = new Date(S.t0 || now()); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`; })();
+    const d = new Date(S.t0 || now());
+    const stamp = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
     const base = `抖音弹幕_${stamp}`;
-    download(`${base}_直播记录.md`, buildMarkdown(events, S.room, S.t0), 'text/markdown');
-    setTimeout(() => download(`${base}_弹幕.csv`, buildCSV(events), 'text/csv'), 300);
-    setTimeout(() => download(`${base}_摘要.json`, JSON.stringify(buildSummary(events, S.room, S.t0), null, 2), 'application/json'), 600);
-    return { ok: true, count: events.length };
+    return {
+      ok: true,
+      count: events.length,
+      base,
+      files: [
+        { name: `${base}_直播记录.md`, mime: 'text/markdown', text: buildMarkdown(events, S.room, S.t0) },
+        { name: `${base}_弹幕.csv`, mime: 'text/csv', text: buildCSV(events) },
+        { name: `${base}_摘要.json`, mime: 'application/json', text: JSON.stringify(buildSummary(events, S.room, S.t0), null, 2) }
+      ]
+    };
   }
 
   // ---------- 与 popup 通信 ----------
@@ -404,8 +411,8 @@
         start(); sendResponse({ ok: true, running: S.running });
       } else if (msg.type === 'dylc:stop') {
         stop(); sendResponse({ ok: true, running: S.running, count: S.events.length });
-      } else if (msg.type === 'dylc:export') {
-        sendResponse(exportAll());
+      } else if (msg.type === 'dylc:data' || msg.type === 'dylc:export') {
+        sendResponse(buildAll());
       } else if (msg.type === 'dylc:clear') {
         S.events = []; S.seen.clear(); S.t0 = S.running ? now() : 0; persist();
         sendResponse({ ok: true });
