@@ -124,6 +124,8 @@
       const text = m[2].trim();
       if (!user || !text) return null;
       if (/^\d{1,2}:\d{2}$/.test(user) || /在线观众|贡献用户|等级用户|全部/.test(user)) return null;
+      // 「XX：为主播点赞了」这种也当噪音丢掉
+      if (/^(为|给)?主播点赞了?$/.test(text) || /^点赞了?$/.test(text)) return null;
       // 「谪仙：送出了 粉丝团灯牌 × 1」——冒号后面其实是礼物播报，按礼物记
       const gm = text.match(/^(?:送出了?|送了?|赠送了?|点亮了?|加入了?|获得了?)\s*(.{1,20}?)(?:\s*[×xX*]\s*(\d+))?$/);
       if (gm) {
@@ -165,12 +167,7 @@
     m = t.match(/^(.{1,24}?)\s*(?:关注了?主播|关注了直播间)/);
     if (m) return { kind: 'follow', user: m[1].trim() };
 
-    // 6) 点赞
-    if (/为主播点赞了|点赞了主播/.test(t)) {
-      const mm = t.match(/^(.{1,24}?)\s*(?:为|给)?主播点赞/);
-      if (mm) return { kind: 'rank', user: mm[1].trim(), text: t };
-    }
-
+    // 6) 点赞这类噪音直接丢（不记录、不参与排序）
     return null;
   }
 
@@ -482,8 +479,19 @@
     const dur = Math.round((last - t0) / 1000);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+    // 礼物 → 谁送的：{礼物: [[用户, 件数], ...]}
+    const giftSenders = {};
+    for (const [u, gm] of Object.entries(gifts)) {
+      for (const [g, n] of Object.entries(gm)) {
+        (giftSenders[g] = giftSenders[g] || []).push([u, n]);
+      }
+    }
     const giftRows = Object.entries(giftTypes).sort((a, b) => b[1] - a[1])
-      .map(([g, n]) => `<tr><td>${esc(g)}</td><td class="c">${n}</td></tr>`).join('');
+      .map(([g, n]) => {
+        const senders = (giftSenders[g] || []).sort((a, b) => b[1] - a[1])
+          .map(([u, k]) => `${esc(u)}×${k}`).join('、');
+        return `<tr><td>${esc(g)}</td><td class="c">${n}</td><td class="xu">${senders}</td></tr>`;
+      }).join('');
 
     const byUser = new Map();
     for (const e of events) {
@@ -556,6 +564,7 @@
   .fl .ft { color: #9ca3af; margin-right: 8px; font-variant-numeric: tabular-nums; }
   .fu { color: #2e6df6; }
   .g { color: #d97706; }
+  .xu { color: #4b5563; }
   .cgift { color: #d97706; font-weight: 600; }
   .crole { color: #7c3aed; font-weight: 600; }
   .cfol { color: #059669; }
@@ -583,7 +592,7 @@
 </div>
 
 ${giftRows ? `<h2>礼物汇总</h2>
-<table><thead><tr><th>礼物</th><th>数量</th></tr></thead><tbody>${giftRows}</tbody></table>` : ''}
+<table><thead><tr><th style="width:180px">礼物</th><th style="width:80px">数量</th><th>谁送的</th></tr></thead><tbody>${giftRows}</tbody></table>` : ''}
 
 <h2>弹幕（按用户，条数从多到少）</h2>
 ${userLines || '<div class="ug">没有抓到弹幕</div>'}
