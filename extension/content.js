@@ -244,10 +244,10 @@
       }
       return;
     }
-    if (!inChatArea(el)) return;
-
+    // 注意：不再用 chatRoot 硬过滤。抖音的礼物行和聊天行可能在不同容器里，
+    // 之前把礼物容器误当成评论区，导致聊天全被丢掉。classify 本身已经够严格了。
     if (push(ev, el)) {
-      voteRoot(el);
+      if (ev.kind === 'chat') voteRoot(el);   // 只用聊天行投票，避免礼物容器抢到
       S.processed.add(el);
       if (S.events.length % 5 === 1) persist();
     }
