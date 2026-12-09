@@ -1,0 +1,17 @@
+# 虚拟环境与依赖（用 requirements.txt 重建）
+.venv/
+__pycache__/
+*.pyc
+
+# 采集产物：包含真实直播间观众数据，不进仓库
+产出/
+cache/
+
+# 本机 ROI 缓存（含屏幕坐标，因机器而异）
+config.json
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

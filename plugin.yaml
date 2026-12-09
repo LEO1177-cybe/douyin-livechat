@@ -1,0 +1,15 @@
+name: livechat
+version: 0.2.0
+description: 抖音直播弹幕/礼物实时采集，纯本地落盘为 Markdown/CSV/JSONL（不录屏、不登录、不上传）
+requires_hermes: ">=0.23.0"
+provides_tools:
+  - livechat_start
+  - livechat_status
+  - livechat_events
+  - livechat_stats
+  - livechat_stop
+provides_hooks: []
+mcp_command:
+  command: "D:/抖音弹幕采集/.venv/Scripts/python.exe"
+  args: ["-m", "livechat", "mcp"]
+http_base: "http://127.0.0.1:8790"
