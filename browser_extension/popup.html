@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>抖音弹幕本地采集桥</title>
+  <style>
+    body { width: 260px; margin: 0; padding: 12px; font: 13px/1.5 -apple-system, "Microsoft YaHei", sans-serif; color: #1f2328; }
+    h3 { margin: 0 0 8px; font-size: 14px; }
+    .row { display: flex; justify-content: space-between; margin: 4px 0; }
+    .badge { padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+    .ok { background: #dafbe1; color: #116329; }
+    .off { background: #ffebe9; color: #82071e; }
+    .actions { display: flex; gap: 8px; margin-top: 10px; }
+    button { flex: 1; padding: 6px 8px; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; cursor: pointer; font-size: 12px; }
+    button:hover { background: #eaeef2; }
+    .hint { margin-top: 8px; font-size: 11px; color: #656d76; }
+  </style>
+</head>
+<body>
+  <h3>抖音弹幕本地采集桥</h3>
+  <div class="row"><span>本地服务 (8790)</span><span id="daemon" class="badge off">检测中</span></div>
+  <div class="row"><span>当前会话</span><span id="session">-</span></div>
+  <div class="row"><span>已入库事件</span><span id="events">0</span></div>
+  <div class="row"><span>扩展推送开关</span><input id="toggle" type="checkbox" checked /></div>
+  <div class="actions">
+    <button id="refresh">刷新</button>
+    <button id="stop">结束并出文档</button>
+  </div>
+  <div class="hint" id="msg">先运行 <code>.\livechat.cmd serve</code> 启动本地接收服务。</div>
+  <script src="popup.js"></script>
+</body>
+</html>

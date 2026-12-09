@@ -403,7 +403,15 @@ class SessionWriter:
             rec_idx = len(self._records)
             self._records.append(record)
             if kind == "chat" and record.get("user"):
-                self._recent_chats.setdefault(str(record["user"]), []).append(rec_idx)
+                who_key = str(record["user"])
+                hist = self._recent_chats.setdefault(who_key, [])
+                hist.append(rec_idx)
+                # 长跑内存控制：只保留最近时间窗口内的索引
+                if len(hist) > 16:
+                    cutoff = eff_ts - max(5.0, self.chat_merge_window_s * 2.0)
+                    self._recent_chats[who_key] = [
+                        i for i in hist if float(self._records[i].get("t_epoch", 0.0)) >= cutoff
+                    ]
 
             self._fj.write(json.dumps(record, ensure_ascii=False) + "\n")
 

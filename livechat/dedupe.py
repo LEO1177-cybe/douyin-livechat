@@ -76,12 +76,14 @@ class TailDiffer:
 
         sm = difflib.SequenceMatcher(a=self.prev, b=cur, autojunk=False)
         tail_from = int(len(cur) * self.tail_frac)
+        # 仅对最底部的稳定停留行刷新 mem 时间戳，避免中上部旧礼物/弹幕刷长 TTL 后误杀同一用户再次发言/送礼
+        refresh_from = max(tail_from, int(len(cur) * 0.55))
         out: List[int] = []
         still_visible = set()
         for tag, _i1, _i2, j1, j2 in sm.get_opcodes():
             if tag == "equal":
                 for j in range(j1, j2):
-                    if j >= tail_from and cur[j]:
+                    if j >= refresh_from and cur[j]:
                         still_visible.add(cur[j])
                 continue
             if tag not in ("insert", "replace"):

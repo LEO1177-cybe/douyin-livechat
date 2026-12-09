@@ -68,12 +68,14 @@ class LiveChatConfig:
     badge_fill_thr: float = 0.76
     badge_solid_col_thr: float = 0.72
 
-    # 行重建参数（折行合并阈值随行高自适应，兼容 100%/150% DPI）
+    # 行重建参数（结合先验视觉行带切割，防止密集刷屏跨行粘连）
     cont_x_max: int = 80
     cont_gap_max: int = 14
+    wrap_min_x1_ratio: float = 0.68
+    split_multiband_boxes: bool = True
 
     # 去重与名字归并参数
-    tail_frac: float = 0.5
+    tail_frac: float = 0.35
     sim_thr: float = 0.9
     mem_ttl: float = 20.0
     mem_max_age: float = 120.0

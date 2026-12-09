@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -205,7 +205,7 @@ def detect_roi(
     return roi, src
 
 
-def mask_badges(
+def mask_badges_with_bands(
     bgr: np.ndarray,
     v_thr: int = 72,
     bg_dist: int = 24,
@@ -213,24 +213,18 @@ def mask_badges(
     fill_thr: float = 0.76,
     solid_col_thr: float = 0.72,
     **_: object,
-) -> Tuple[np.ndarray, int]:
-    """按行动态检测并遮盖左端实心徽章簇（等级药丸、粉丝团心形/主播名宽灯牌、特权图标等）。
+) -> Tuple[np.ndarray, int, List[Dict[str, Any]]]:
+    """按亮度投影切出视觉行带，动态遮盖左端实心徽章簇，并返回先验行带元数据。
 
-    设计要点：
-    1) 不写死任何 x 列范围：按亮度投影切行，从左向右扫描前景连通段，覆盖 18–210px 宽的
-       单个或连续多个徽章（含 1845×1528 下 x≈28..210 的「等级+VIP+宽粉丝团灯牌」簇）；
-    2) 兼容两类实心徽章：
-       - 常规徽章（等级药丸 / 心形灯牌 / 图标）：宽 14–85px，高 ≥14px，宽/高比 ∈ [0.70, 3.2]，
-         高覆盖率（area_fill ≥ 0.76 且 solid_cols ≥ 0.72），且满足彩色饱和度或极高填充率；
-       - 宽粉丝团灯牌 / 相邻合并色块簇（如 `[♥15 陈泽]`，实测 fill≈0.94, solid≈0.93, sat≈170）：
-         宽 18–210px，宽/高比 ≤ 8.5，极高覆盖率（area_fill ≥ 0.82 且 solid_cols ≥ 0.82）且彩色饱和度 ≥ 120；
-    3) 遇到首个非徽章文本段立即停止，绝不误伤用户名、正文、折行字或中间礼物图标；
-    4) 实心色块与细笔画文字填充率/饱和度差距极大（0.88+/170 vs 0.45/114），跨帧极度稳定。
+    返回:
+      (masked_bgr, painted_badge_count, row_bands)
+      其中 row_bands 每项为 {"y0": int, "y1": int, "has_badge": bool, "badge_count": int}，
+      供下游 build_lines / build_rows 做行边界切割，防止密集刷屏时跨行粘连。
     """
     out = bgr.copy()
     h, w = bgr.shape[:2]
     if w < 100 or h < 30:
-        return out, 0
+        return out, 0, []
 
     # 取右侧 85% 面板区域的中位色作为背景底色（自动忽略左侧可能残留的暗色视频边）
     bg = np.median(bgr[:, int(w * 0.15):].reshape(-1, 3), axis=0)
@@ -244,6 +238,7 @@ def mask_badges(
     max_scan_x = min(w, max(230, int(w * 0.58)))
     max_first_x = max(90, int(w * 0.25))
     painted = 0
+    row_bands: List[Dict[str, Any]] = []
     y = 0
 
     while y < h:
@@ -264,7 +259,9 @@ def mask_badges(
                     break
             j += 1
 
-        if (e - s + 1) >= max(10, min_h - 2):
+        band_h = e - s + 1
+        band_badges = 0
+        if band_h >= max(10, min_h - 2):
             col_on = fg[s:e + 1, :max_scan_x].sum(axis=0) >= 2
             x = 0
             seg_idx = 0
@@ -344,8 +341,41 @@ def mask_badges(
                 x1_p = min(w, ex + 3)
                 out[y0_p:y1_p, x0_p:x1_p] = bg_u8
                 painted += 1
+                band_badges += 1
                 seg_idx += 1
                 x = k
+
+        if band_h >= 8:
+            row_bands.append(
+                {
+                    "y0": int(s),
+                    "y1": int(e),
+                    "has_badge": band_badges > 0,
+                    "badge_count": band_badges,
+                }
+            )
         y = j
 
+    return out, painted, row_bands
+
+
+def mask_badges(
+    bgr: np.ndarray,
+    v_thr: int = 72,
+    bg_dist: int = 24,
+    min_h: int = 14,
+    fill_thr: float = 0.76,
+    solid_col_thr: float = 0.72,
+    **kwargs: object,
+) -> Tuple[np.ndarray, int]:
+    """兼容接口：执行动态徽章掩膜并返回 (masked_bgr, painted_count)。"""
+    out, painted, _ = mask_badges_with_bands(
+        bgr,
+        v_thr=v_thr,
+        bg_dist=bg_dist,
+        min_h=min_h,
+        fill_thr=fill_thr,
+        solid_col_thr=solid_col_thr,
+        **kwargs,
+    )
     return out, painted

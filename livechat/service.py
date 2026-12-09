@@ -19,7 +19,7 @@ from .config import LiveChatConfig, load_config, load_gifts, save_config
 from .dedupe import TailDiffer
 from .ocr import OCREngine
 from .parse import parse_row
-from .preprocess import crop_roi, detect_roi_with_meta, mask_badges, save_image_bgr, suggest_roi_by_size
+from .preprocess import crop_roi, detect_roi_with_meta, mask_badges, mask_badges_with_bands, save_image_bgr, suggest_roi_by_size
 from .rebuild import build_lines, build_rows, filter_rows, norm
 from .window import (
     WGCCaptureSession,
@@ -63,6 +63,134 @@ def _frame_changed(
     return True, active
 
 
+def _split_multiband_boxes(
+    work_bgr: np.ndarray,
+    boxes: List[Dict[str, Any]],
+    row_bands: Sequence[Dict[str, Any]],
+    engine: OCREngine,
+) -> List[Dict[str, Any]]:
+    """当密集刷屏导致 OCR det 自身把 2+ 条相邻视觉行框成单个超高框时，按亮度投影先验行带逐行重切识别。"""
+    if not boxes or len(row_bands) < 2:
+        return boxes
+
+    h, w = work_bgr.shape[:2]
+    out: List[Dict[str, Any]] = []
+    recropped_bands = set()
+
+    for b in boxes:
+        by0, by1 = int(b["y0"]), int(b["y1"])
+        spanned: List[int] = []
+        for idx, band in enumerate(row_bands):
+            ry0, ry1 = int(band["y0"]), int(band["y1"])
+            bh = max(1, ry1 - ry0 + 1)
+            ov = min(by1, ry1) - max(by0, ry0)
+            if ov >= max(6, int(bh * 0.45)):
+                spanned.append(idx)
+
+        if len(spanned) < 2:
+            out.append(b)
+            continue
+
+        # 拆成逐条先验行带单独识别，防止 '**********：666杜******666' 跨行粘连
+        bx0 = max(0, int(b["x0"]) - 4)
+        bx1 = min(w, int(b["x1"]) + 4)
+        for bi in spanned:
+            if (bi, bx0, bx1) in recropped_bands:
+                continue
+            recropped_bands.add((bi, bx0, bx1))
+            band = row_bands[bi]
+            sy0 = max(0, int(band["y0"]) - 2)
+            sy1 = min(h, int(band["y1"]) + 3)
+            if sy1 - sy0 < 8 or bx1 - bx0 < 8:
+                continue
+            strip = work_bgr[sy0:sy1, bx0:bx1]
+            sub_boxes, _ = engine.ocr_bgr_detailed(strip, skip_top=0)
+            for sb in sub_boxes:
+                out.append(
+                    {
+                        "x0": int(sb["x0"]) + bx0,
+                        "x1": int(sb["x1"]) + bx0,
+                        "y0": int(sb["y0"]) + sy0,
+                        "y1": int(sb["y1"]) + sy0,
+                        "text": sb["text"],
+                        "conf": sb["conf"],
+                    }
+                )
+
+    out.sort(key=lambda b: (b["y0"], b["x0"]))
+    return out
+
+
+def extract_frame_rows(
+    bgr: np.ndarray,
+    engine: OCREngine,
+    config: LiveChatConfig,
+    do_mask: Optional[bool] = None,
+    skip_top: Optional[int] = None,
+) -> Tuple[List[Dict[str, Any]], Dict[str, float], int, List[Dict[str, Any]]]:
+    """对单帧 ROI 执行：有效区裁剪 → 亮度投影行带+徽章掩膜 → OCR → 跨行框拆切 → 行重建。"""
+    use_mask = config.mask_badges if do_mask is None else do_mask
+    st = config.skip_top if skip_top is None else skip_top
+
+    y_off = 0
+    active_bgr = bgr
+    if st > 0 and bgr.shape[0] > st + 40:
+        active_bgr = bgr[st:, :]
+        y_off = st
+
+    if use_mask:
+        work, painted, row_bands = mask_badges_with_bands(
+            active_bgr,
+            v_thr=config.badge_v_thr,
+            bg_dist=config.badge_bg_dist,
+            min_h=config.badge_min_h,
+            fill_thr=config.badge_fill_thr,
+            solid_col_thr=config.badge_solid_col_thr,
+        )
+    else:
+        _, _, row_bands = mask_badges_with_bands(
+            active_bgr,
+            v_thr=config.badge_v_thr,
+            bg_dist=config.badge_bg_dist,
+            min_h=config.badge_min_h,
+            fill_thr=config.badge_fill_thr,
+            solid_col_thr=config.badge_solid_col_thr,
+        )
+        work = active_bgr
+        painted = 0
+
+    boxes, timings = engine.ocr_bgr_detailed(work, skip_top=0)
+    if config.split_multiband_boxes and row_bands:
+        boxes = _split_multiband_boxes(work, boxes, row_bands, engine)
+
+    shifted_bands = [
+        {
+            "y0": int(rb["y0"]) + y_off,
+            "y1": int(rb["y1"]) + y_off,
+            "has_badge": bool(rb["has_badge"]),
+            "badge_count": int(rb["badge_count"]),
+        }
+        for rb in row_bands
+    ]
+    if y_off > 0:
+        for b in boxes:
+            b["y0"] += y_off
+            b["y1"] += y_off
+
+    lines = build_lines(boxes, row_bands=shifted_bands)
+    rows = filter_rows(
+        build_rows(
+            lines,
+            cont_x_max=config.cont_x_max,
+            cont_gap_max=config.cont_gap_max,
+            roi_w=active_bgr.shape[1],
+            wrap_min_x1_ratio=config.wrap_min_x1_ratio,
+        ),
+        skip_top=st,
+    )
+    return rows, timings, painted, boxes
+
+
 def run_frame_pipeline(
     bgr: np.ndarray,
     engine: OCREngine,
@@ -78,42 +206,12 @@ def run_frame_pipeline(
 
     返回: (新事件列表, {det_ms, rec_ms, total_ms}, 掩膜徽章数, 原始boxes)
     """
-    use_mask = config.mask_badges if do_mask is None else do_mask
-    st = config.skip_top if skip_top is None else skip_top
-
-    # 先切出 y >= skip_top 的聊天有效区，再做掩膜与 OCR（避免榜单区浪费 30%+ 算力）
-    y_off = 0
-    active_bgr = bgr
-    if st > 0 and bgr.shape[0] > st + 40:
-        active_bgr = bgr[st:, :]
-        y_off = st
-
-    work = active_bgr
-    painted = 0
-    if use_mask:
-        work, painted = mask_badges(
-            active_bgr,
-            v_thr=config.badge_v_thr,
-            bg_dist=config.badge_bg_dist,
-            min_h=config.badge_min_h,
-            fill_thr=config.badge_fill_thr,
-            solid_col_thr=config.badge_solid_col_thr,
-        )
-
-    boxes, timings = engine.ocr_bgr_detailed(work, skip_top=0)
-    if y_off > 0:
-        for b in boxes:
-            b["y0"] += y_off
-            b["y1"] += y_off
-
-    lines = build_lines(boxes)
-    rows = filter_rows(
-        build_rows(
-            lines,
-            cont_x_max=config.cont_x_max,
-            cont_gap_max=config.cont_gap_max,
-        ),
-        skip_top=st,
+    rows, timings, painted, boxes = extract_frame_rows(
+        bgr=bgr,
+        engine=engine,
+        config=config,
+        do_mask=do_mask,
+        skip_top=skip_top,
     )
     texts = [r["text"] for r in rows]
     new_idxs = differ.update(texts, ts)

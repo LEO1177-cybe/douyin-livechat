@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "抖音直播弹幕本地采集桥 (livechat)",
+  "version": "0.2.0",
+  "description": "从 live.douyin.com 页面 DOM 直读弹幕与礼物，仅推送至本机回环 http://127.0.0.1:8790/ingest（零 OCR、不读 Cookie、不上传外网）。",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://live.douyin.com/*",
+    "http://127.0.0.1:8790/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "抖音弹幕本地采集桥"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://live.douyin.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

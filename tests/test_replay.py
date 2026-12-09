@@ -168,6 +168,45 @@ class TestParseAndRebuild(unittest.TestCase):
         self.assertEqual(rows[1]["text"], "兄弟你好香：送出了 小心心×1")
         self.assertEqual(rows[2]["text"], "席喜：美人")
 
+        # P0-2：密集刷屏 666 场景下，即使漏读冒号或 x0<80，短行/有徽章行/不同视觉行带绝不能跨行粘连
+        spam_bands = [
+            {"y0": 100, "y1": 122, "has_badge": True, "badge_count": 1},
+            {"y0": 134, "y1": 156, "has_badge": True, "badge_count": 1},
+            {"y0": 168, "y1": 190, "has_badge": False, "badge_count": 0},
+            {"y0": 202, "y1": 224, "has_badge": False, "badge_count": 0},
+        ]
+        spam_boxes = [
+            {"x0": 57, "x1": 150, "y0": 102, "y1": 121, "text": "******：666", "conf": 0.9},
+            {"x0": 56, "x1": 165, "y0": 135, "y1": 155, "text": "杜******666", "conf": 0.88},
+            {"x0": 15, "x1": 135, "y0": 169, "y1": 189, "text": "秀******666", "conf": 0.87},
+            {"x0": 16, "x1": 180, "y0": 203, "y1": 223, "text": "*****为主播点赞了", "conf": 0.91},
+        ]
+        spam_lines = build_lines(spam_boxes, row_bands=spam_bands)
+        self.assertEqual(len(spam_lines), 4)
+        spam_rows = build_rows(spam_lines, roi_w=430)
+        self.assertEqual(len(spam_rows), 4, f"密集刷屏发生了跨行粘连: {spam_rows}")
+        self.assertEqual(spam_rows[0]["text"], "******：666")
+        self.assertEqual(spam_rows[1]["text"], "杜******666")
+        self.assertEqual(spam_rows[2]["text"], "秀******666")
+        self.assertEqual(spam_rows[3]["text"], "*****为主播点赞了")
+
+    def test_masked_name_alias_protection_and_fuzzy_sys(self) -> None:
+        # 掩码名不能互相归并
+        self.assertFalse(same_user_name("徐*****", "张*****"))
+        self.assertFalse(same_user_name("毛***", "毛****"))
+        # 31③手***** -> 手*****
+        self.assertEqual(clean_name("31③手*****"), "手*****")
+        # 系统公告模糊识别（欢迎 -> 欠迎）
+        sys_ev = parse_row({"text": "徐*****：欠迎来到直播间，严禁未成年人理性消费", "conf": 0.9, "x0": 40}, self.gifts)
+        self.assertIsNotNone(sys_ev)
+        self.assertEqual(sys_ev["kind"], "sys")
+
+    def test_historical_csv_gifts_100pct_in_vocab(self) -> None:
+        from tools.audit_gifts import audit_historical_gifts
+        res = audit_historical_gifts(ROOT)
+        self.assertTrue(res["ok"], f"历史 CSV 存在未命中 gifts.txt 的礼物: {res['missed']}")
+        self.assertEqual(res["hit_rate_pct"], 100.0)
+
 
 class TestDedupeAndPreprocess(unittest.TestCase):
     def test_tail_differ_suppresses_badge_flicker_and_resume_burst(self) -> None:
