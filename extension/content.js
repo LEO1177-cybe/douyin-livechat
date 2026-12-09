@@ -35,6 +35,34 @@
 
   const now = () => Date.now();
   const MAX_EVENTS = 60000;
+  const INGEST_URL = 'http://127.0.0.1:8790/ingest';
+  S.forward = false;   // 本机后端在跑时才为 true
+
+  /* 可选：把事件同步推给本机 livechat 后端（127.0.0.1:8790）。
+     后端没开就自动关掉这条路，扩展仍然能独立工作、独立导出。 */
+  async function probeBackend() {
+    try {
+      const r = await fetch('http://127.0.0.1:8790/health', { cache: 'no-store' });
+      S.forward = r.ok;
+    } catch (e) {
+      S.forward = false;
+    }
+    return S.forward;
+  }
+
+  function forward(ev) {
+    if (!S.forward) return;
+    try {
+      fetch(INGEST_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: ev.kind, user: ev.user, text: ev.text, gift: ev.gift, n: ev.n,
+          role: ev.role, room: S.room, t_epoch: ev.t / 1000, source: 'extension'
+        })
+      }).catch(() => { S.forward = false; });
+    } catch (e) { S.forward = false; }
+  }
 
   // ---------- 文本 → 事件 ----------
   function classify(raw) {
@@ -107,6 +135,7 @@
     ev.t = ts;
     S.events.push(ev);
     if (S.events.length > MAX_EVENTS) S.events.splice(0, S.events.length - MAX_EVENTS);
+    forward(ev);
     return true;
   }
 
@@ -192,6 +221,7 @@
     if (S.observer) S.observer.disconnect();
     S.observer = new MutationObserver(onMutations);
     S.observer.observe(document.body, { childList: true, subtree: true });
+    probeBackend();   // 后端在跑就同步推送，没跑就只做本地记录
     // 先把已经渲染出来的历史行扫一遍（只取当前可见的，作为起点）
     try { for (const el of document.body.querySelectorAll('div')) handleElement(el); } catch (e) {}
     persist();

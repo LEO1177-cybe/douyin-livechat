@@ -6,7 +6,8 @@
   "permissions": ["storage", "downloads"],
   "host_permissions": [
     "https://live.douyin.com/*",
-    "https://www.douyin.com/*"
+    "https://www.douyin.com/*",
+    "http://127.0.0.1:8790/*"
   ],
   "content_scripts": [
     {
