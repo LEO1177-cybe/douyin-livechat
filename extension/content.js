@@ -87,9 +87,12 @@
   /* 礼物名统一：各种灯牌写法都记成「粉丝团灯牌」 */
   function canonGift(g) {
     if (!g) return '';
+    // 抖音礼物行里带着价格（"2钻"、"5200钻"），不能当成礼物名
+    g = g.replace(/^[\d.]+\s*钻\s*/, '').replace(/\s*[\d.]+\s*钻$/, '').trim();
+    if (!g || /^[\d.]+\s*钻?$/.test(g)) return '';
     if (/灯牌|点亮粉丝团/.test(g)) return '粉丝团灯牌';
     if (/星守护/.test(g)) return '星守护';
-    return g.trim();
+    return g;
   }
 
   /* 兜底：文案里出现礼物词就认，用户名取礼物词之前的部分 */
@@ -126,6 +129,8 @@
       if (/^\d{1,2}:\d{2}$/.test(user) || /在线观众|贡献用户|等级用户|全部/.test(user)) return null;
       // 「XX：为主播点赞了」这种也当噪音丢掉
       if (/^(为|给)?主播点赞了?$/.test(text) || /^点赞了?$/.test(text)) return null;
+      // 「用户A：来了」「来啦」「进入直播间」——进场信息，不进发言
+      if (/^(来了|来啦|进入了?直播间|进入直播间了?)$/.test(text)) return null;
       // 「谪仙：送出了 粉丝团灯牌 × 1」——冒号后面其实是礼物播报，按礼物记
       const gm = text.match(/^(?:送出了?|送了?|赠送了?|点亮了?|加入了?|获得了?)\s*(.{1,20}?)(?:\s*[×xX*]\s*(\d+))?$/);
       if (gm) {
@@ -143,8 +148,8 @@
       const n = m[3] ? parseInt(m[3], 10) : 1;
       const nm = gift.match(/^(.+?)\s*(\d+)$/);
       if (nm && !m[3]) gift = nm[1];
-      if (!gift) gift = altGift(el);
-      if (user) return { kind: 'gift', user, gift: canonGift(gift) || '礼物', n: Math.max(1, n) };
+      gift = canonGift(gift) || altGift(el) || '礼物';
+      if (user) return { kind: 'gift', user, gift, n: Math.max(1, n) };
     }
 
     // 3) 开通/续费身份（必须排在礼物兜底之前，否则「开通了月度会员」会被当成送礼）
@@ -405,7 +410,7 @@
     }
     const order = Object.keys(chat).sort((a, b) => chat[b] - chat[a] || a.localeCompare(b));
     order.forEach((u, i) => {
-      const list = byUser.get(u) || [];
+      const list = (byUser.get(u) || []).filter(e => e.kind === 'chat');
       out.push(`### ${i + 1}. ${u} · ${chat[u]} 条\n`);
       const shown = list.slice(0, 500);
       for (const e of shown) {
@@ -508,19 +513,16 @@
     const ordered = allUsers.sort((a, b) =>
       score(b) - score(a) || gcount(b) - gcount(a) || a.localeCompare(b));
 
-    const userLines = ordered.map((u, ui) => {
-      const list = byUser.get(u) || [];
+    const userLines = ordered.map(u => {
+      // 发言块里只放弹幕原文，礼物/身份/关注交给礼物汇总
+      const list = (byUser.get(u) || []).filter(e => e.kind === 'chat');
+      if (!list.length) {
+        return `<div class="ug"><div class="cl"><span class="cn">${esc(u)}：</span>` +
+               `<span class="ct czero">（只送了礼物 / 未发言）</span></div></div>`;
+      }
       const lines = list.slice(0, 800).map((e, idx) => {
-        // 不同事件用不同颜色：弹幕黑、礼物橙、身份紫、关注绿、点赞灰
-        const body = e.kind === 'gift' ? `<span class="cgift">🎁 送出 ${esc(e.gift)}×${e.n}</span>`
-          : e.kind === 'role' ? `<span class="crole">⭐ 开通了${esc(e.role)}</span>`
-          : e.kind === 'follow' ? `<span class="cfol">❤ 关注了主播</span>`
-          : e.kind === 'rank' ? `<span class="crank">为主播点赞</span>`
-          : esc(e.text);
-        const head = idx === 0
-          ? `<span class="cn">${esc(u)}${chat[u] ? '' : `<i class="czero">（未发言）</i>`}：</span>`
-          : `<span class="cn"></span>`;
-        return `<div class="cl">${head}<span class="ct">${body}</span><span class="ctime">${hhmmss(e.t)}</span></div>`;
+        const head = idx === 0 ? `<span class="cn">${esc(u)}：</span>` : `<span class="cn"></span>`;
+        return `<div class="cl">${head}<span class="ct">${esc(e.text)}</span><span class="ctime">${hhmmss(e.t)}</span></div>`;
       }).join('');
       const more = list.length > 800 ? `<div class="cl"><span class="cn"></span><span class="ct">…还有 ${list.length - 800} 条</span></div>` : '';
       return `<div class="ug">${lines}${more}</div>`;
