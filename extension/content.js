@@ -124,6 +124,12 @@
       const text = m[2].trim();
       if (!user || !text) return null;
       if (/^\d{1,2}:\d{2}$/.test(user) || /在线观众|贡献用户|等级用户|全部/.test(user)) return null;
+      // 「谪仙：送出了 粉丝团灯牌 × 1」——冒号后面其实是礼物播报，按礼物记
+      const gm = text.match(/^(?:送出了?|送了?|赠送了?|点亮了?|加入了?|获得了?)\s*(.{1,20}?)(?:\s*[×xX*]\s*(\d+))?$/);
+      if (gm) {
+        const w = GIFT_WORDS.find(g => gm[1].includes(g)) || gm[1];
+        if (w && w.length <= 20) return { kind: 'gift', user, gift: canonGift(w), n: gm[2] ? parseInt(gm[2], 10) || 1 : 1 };
+      }
       return { kind: 'chat', user, text };
     }
 
@@ -476,14 +482,6 @@
     const dur = Math.round((last - t0) / 1000);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-    const ranked = Object.entries(chat).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    const rows = ranked.map(([u, c], i) => {
-      const ex = [];
-      for (const [g, n] of Object.entries(gifts[u] || {}).sort((a, b) => b[1] - a[1])) ex.push(`🎁 ${esc(g)}×${n}`);
-      for (const r of roles[u] || []) ex.push(`⭐ ${esc(r)}`);
-      return `<tr><td class="n">${i + 1}</td><td class="u">${esc(u)}</td><td class="c">${c}</td><td class="x">${ex.join(' ') || '—'}</td></tr>`;
-    }).join('');
-
     const giftRows = Object.entries(giftTypes).sort((a, b) => b[1] - a[1])
       .map(([g, n]) => `<tr><td>${esc(g)}</td><td class="c">${n}</td></tr>`).join('');
 
@@ -496,8 +494,11 @@
     // 所有出现过的人（发言的、只送礼的、只开身份的、只关注/点赞的）
     const allUsers = [...new Set(events.filter(e => e.user && e.kind !== 'enter').map(e => e.user))];
     const gcount = u => Object.values(gifts[u] || {}).reduce((a, b) => a + b, 0);
+    const giftEvts = u => (byUser.get(u) || []).filter(e => e.kind === 'gift').length;
+    // 名次 = 发言条数 + 送礼条数（只送礼没发言的人也有名次，不会沉底）
+    const score = u => (chat[u] || 0) + giftEvts(u);
     const ordered = allUsers.sort((a, b) =>
-      (chat[b] || 0) - (chat[a] || 0) || gcount(b) - gcount(a) || a.localeCompare(b));
+      score(b) - score(a) || gcount(b) - gcount(a) || a.localeCompare(b));
 
     const userLines = ordered.map((u, ui) => {
       const list = byUser.get(u) || [];
@@ -580,10 +581,6 @@
   <div class="card"><div class="k">礼物件数</div><div class="v">${Object.values(giftTypes).reduce((a, b) => a + b, 0)}</div></div>
   <div class="card"><div class="k">参与者总数</div><div class="v">${users.size}</div></div>
 </div>
-
-<h2>发言排行（按弹幕次数）</h2>
-<table><thead><tr><th>#</th><th>用户</th><th>弹幕</th><th>礼物 / 身份</th></tr></thead>
-<tbody>${rows || '<tr><td colspan="4">没有抓到发言</td></tr>'}</tbody></table>
 
 ${giftRows ? `<h2>礼物汇总</h2>
 <table><thead><tr><th>礼物</th><th>数量</th></tr></thead><tbody>${giftRows}</tbody></table>` : ''}
